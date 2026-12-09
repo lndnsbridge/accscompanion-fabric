@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "accs_companion",
+  "version": "${version}",
+  "name": "ACCS Companion",
+  "description": "ACCS server-authoritative systems and client presentation.",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.accs.virtualcc.VirtualCC", "net.accs.resourcepack.fabric.ResourcePackFabricEntrypoint"],
+    "client": ["dev.accs.virtualcc.CompanionClient", "net.accs.resourcepack.fabric.ResourcePackClient"]
+  },
+  "mixins": ["accsvirtualcc.mixins.json", "accs-resourcepack.mixins.json"],
+  "provides": ["accsvirtualcc", "accs_resourcepack"],
+  "depends": {
+    "fabricloader": ">=0.17.2",
+    "minecraft": "1.21.1",
+    "java": ">=21",
+    "fabric-api": "*"
+  }
+}
