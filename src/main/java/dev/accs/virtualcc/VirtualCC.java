@@ -99,8 +99,12 @@ public final class VirtualCC implements ModInitializer {
         ServerPlayConnectionEvents.JOIN.register((handler, sender, s) -> {
             UUID id = handler.player.getUuid();
             loadKeepInventoryOverride(id);
-            sendBalance(handler.player);
-            sendKeepInventory(handler.player, true);
+            s.execute(() -> {
+                if (!handler.player.isDisconnected()) {
+                    sendBalance(handler.player);
+                    sendKeepInventory(handler.player, true);
+                }
+            });
         });
         LOGGER.info("ACCSVirtualCC loaded; configure a Crazy Coin template with /virtualcc coin save while holding the item.");
     }
@@ -163,10 +167,12 @@ public final class VirtualCC implements ModInitializer {
 
     private void sendKeepInventory(ServerPlayerEntity player, boolean force) {
         boolean enabled = keepInventoryEnabled(player);
-        Boolean previous = lastKeepInventoryState.put(player.getUuid(), enabled);
+        Boolean previous = lastKeepInventoryState.get(player.getUuid());
         if ((force || previous == null || previous != enabled)
-                && ServerPlayNetworking.canSend(player, CompanionPayloads.KeepInventory.ID))
+                && ServerPlayNetworking.canSend(player, CompanionPayloads.KeepInventory.ID)) {
             ServerPlayNetworking.send(player, new CompanionPayloads.KeepInventory(enabled));
+            lastKeepInventoryState.put(player.getUuid(), enabled);
+        }
     }
 
     private Optional<Boolean> keepInventoryOverride(UUID player) {

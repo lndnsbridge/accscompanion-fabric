@@ -16,14 +16,11 @@ public final class ResourcePackClient implements ClientModInitializer {
             try { request = MarkerCheckProtocol.decode(payload.data()); }
             catch (IllegalArgumentException ignored) { return; }
             if (request.kind() != MarkerCheckProtocol.REQUEST) return;
-            context.client().execute(() -> {
-                Language language = Language.getInstance();
-                String value = language.hasTranslation("accs.resourcepack.version")
-                        ? language.get("accs.resourcepack.version") : "";
-                byte[] response = MarkerCheckProtocol.response(request.requestId(), value);
-                if (ClientPlayNetworking.canSend(MarkerPayload.ID))
-                    ClientPlayNetworking.send(new MarkerPayload(response));
-            });
+            Language language = Language.getInstance();
+            String value = language.hasTranslation("accs.resourcepack.version")
+                    ? language.get("accs.resourcepack.version") : "";
+            byte[] response = MarkerCheckProtocol.response(request.requestId(), value);
+            context.responseSender().sendPacket(new MarkerPayload(response));
         });
     }
 }
