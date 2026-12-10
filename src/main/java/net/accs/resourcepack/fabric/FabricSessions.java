@@ -11,6 +11,7 @@ import net.minecraft.network.packet.c2s.common.ResourcePackStatusC2SPacket;
 import net.minecraft.network.packet.s2c.common.ResourcePackSendS2CPacket;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 
 import java.util.Map;
@@ -70,9 +71,17 @@ public final class FabricSessions {
         if (session == null) return;
         VerificationResult result = new VerificationResult(VerificationState.VERIFIED,
                 VerificationMethod.TRANSLATION_MARKER, Optional.of(response.value()), "Client marker response");
-        if (SESSIONS.complete(player.getUuid(), pending.connectionId(), result, FabricConfig.config()))
-            player.sendMessage(Text.literal(session.snapshot().state() == VerificationState.VERIFIED
-                    ? "ACCS resource pack version verified." : "ACCS resource pack version does not match the required version."), false);
+        if (SESSIONS.complete(player.getUuid(), pending.connectionId(), result, FabricConfig.config())) {
+            boolean verified = session.snapshot().state() == VerificationState.VERIFIED;
+            String clientVersion = response.value().isBlank() ? "not detected" : response.value();
+            Text message = Text.literal("ACCS").formatted(Formatting.GOLD, Formatting.BOLD)
+                    .append(Text.literal("Companion").formatted(Formatting.WHITE, Formatting.BOLD))
+                    .append(Text.literal(" | ").formatted(Formatting.WHITE))
+                    .append(Text.literal("Client mod detected. Resource pack version: " + clientVersion
+                            + (verified ? " (current)." : " (required: " + FabricConfig.config().requiredVersion() + ")."))
+                            .formatted(verified ? Formatting.GREEN : Formatting.YELLOW));
+            player.sendMessage(message, false);
+        }
     }
 
     static boolean deliverPack(ServerPlayerEntity player) {
