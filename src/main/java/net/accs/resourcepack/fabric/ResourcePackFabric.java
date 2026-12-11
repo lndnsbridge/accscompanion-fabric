@@ -26,22 +26,27 @@ public final class ResourcePackFabric {
         }
         PayloadTypeRegistry.playS2C().register(MarkerPayload.ID, MarkerPayload.CODEC);
         PayloadTypeRegistry.playC2S().register(MarkerPayload.ID, MarkerPayload.CODEC);
+        PayloadTypeRegistry.playS2C().register(DistributionPayload.ID, DistributionPayload.CODEC);
+        PayloadTypeRegistry.playC2S().register(DistributionPayload.ID, DistributionPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(MarkerPayload.ID, (payload, context) ->
                 context.server().execute(() -> FabricSessions.onMarkerResponse(context.player(), payload.data())));
+        ServerPlayNetworking.registerGlobalReceiver(DistributionPayload.ID, (payload, context) ->
+                context.server().execute(() -> FabricPackDistribution.response(context.player(), payload.data())));
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-            ConnectionSession session = FabricSessions.connect(handler.player.getUuid());
             handler.player.sendMessage(Text.literal("[ACCS ResourcePack] Automatically checking only accs.resourcepack.version for compatibility."), false);
             server.execute(() -> {
                 if (!handler.player.isDisconnected()) {
-                    try { FabricSessions.requestMarkerCheck(handler.player, session); }
+                    try { FabricPackDistribution.begin(handler.player); }
                     catch (IllegalStateException exception) {
                         handler.player.sendMessage(Text.literal(exception.getMessage()), false);
                     }
                 }
             });
         });
-        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
-                FabricSessions.disconnect(handler.player.getUuid()));
+        ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+            FabricPackDistribution.disconnect(handler.player.getUuid());
+            FabricSessions.disconnect(handler.player.getUuid());
+        });
         registerCommands();
     }
 
