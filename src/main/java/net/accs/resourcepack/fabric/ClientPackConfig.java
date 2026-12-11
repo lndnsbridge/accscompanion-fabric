@@ -51,7 +51,7 @@ final class ClientPackConfig {
 
     private static void store(Properties properties) throws IOException {
         try (OutputStream output = Files.newOutputStream(PATH)) {
-            properties.store(output, "ACCS Companion client settings. Set the manifest URL to prefetch before the first ACCS connection.");
+            properties.store(output, "ACCS Companion client settings. Set the manifest URL so the mandatory pack is installed on game launch.");
         }
     }
 

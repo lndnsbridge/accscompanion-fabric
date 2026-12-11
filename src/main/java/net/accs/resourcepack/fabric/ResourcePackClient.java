@@ -4,7 +4,7 @@ import net.accs.resourcepack.common.MarkerCheckProtocol;
 import net.accs.resourcepack.common.PackDistributionProtocol;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.minecraft.util.Language;
@@ -13,12 +13,9 @@ import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicLong;
 
 public final class ResourcePackClient implements ClientModInitializer {
     private static final Logger LOGGER = LoggerFactory.getLogger("ACCSCompanion/ResourcePack");
-    private static final AtomicLong CONNECTION_EPOCH = new AtomicLong();
 
     @Override
     public void onInitializeClient() {
@@ -34,26 +31,20 @@ public final class ResourcePackClient implements ClientModInitializer {
                 LOGGER.warn("Could not load ACCS Companion client resource pack configuration", exception);
                 startupManifest = Optional.empty();
             }
-            CompletableFuture<Void> inactive = ClientPackInstaller.deactivate();
             if (startupManifest.isPresent()) {
                 URI uri = startupManifest.get();
-                inactive.thenCompose(ignored -> ClientPackInstaller.prefetch(uri))
-                        .thenAccept(version -> LOGGER.info("Prefetched ACCS resource pack version {}", version))
+                ClientPackInstaller.ensureEnabled(uri)
+                        .thenAccept(version -> LOGGER.info("Enabled mandatory ACCS resource pack version {}", version))
                         .exceptionally(failure -> {
-                            LOGGER.warn("Could not prefetch the ACCS resource pack: {}", safeFailure(failure));
+                            LOGGER.warn("Could not install the mandatory ACCS resource pack: {}", safeFailure(failure));
                             return null;
                         });
+            } else {
+                LOGGER.warn("No ACCS resource pack manifest URL is configured; set resource-pack-manifest-url in config/ACCS/companion-client.properties");
             }
         });
 
-        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> CONNECTION_EPOCH.incrementAndGet());
-        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
-            CONNECTION_EPOCH.incrementAndGet();
-            ClientPackInstaller.deactivate().exceptionally(failure -> {
-                LOGGER.warn("Could not deactivate the ACCS resource pack: {}", safeFailure(failure));
-                return null;
-            });
-        });
+        ClientTickEvents.END_CLIENT_TICK.register(client -> ClientPackInstaller.enforceRequiredPack());
 
         ClientPlayNetworking.registerGlobalReceiver(DistributionPayload.ID, (payload, context) -> {
             PackDistributionProtocol.Message offer;
@@ -67,9 +58,7 @@ public final class ResourcePackClient implements ClientModInitializer {
                         PackDistributionProtocol.failed(offer.requestId(), "invalid manifest URL")));
                 return;
             }
-            long connectionEpoch = CONNECTION_EPOCH.get();
-            ClientPackInstaller.activate(manifestUri, () ->
-                            CONNECTION_EPOCH.get() == connectionEpoch && context.client().getNetworkHandler() != null)
+            ClientPackInstaller.ensureEnabled(manifestUri)
                     .whenComplete((version, failure) -> context.client().execute(() -> {
                         if (!ClientPlayNetworking.canSend(DistributionPayload.ID)) return;
                         if (failure == null) {

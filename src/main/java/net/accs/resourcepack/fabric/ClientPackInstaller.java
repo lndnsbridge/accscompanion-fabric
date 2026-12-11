@@ -26,7 +26,6 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -35,41 +34,52 @@ final class ClientPackInstaller {
     private static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
             .followRedirects(HttpClient.Redirect.NORMAL).build();
     private static final Map<URI, CompletableFuture<CachedPack>> IN_FLIGHT = new ConcurrentHashMap<>();
+    private static URI requiredManifestUri;
+    private static Path requiredPackPath;
+    private static String requiredProfileId;
+    private static CompletableFuture<String> ensureInFlight;
+    private static URI ensureInFlightUri;
+    private static long retryAfterNanos;
 
-    static CompletableFuture<String> prefetch(URI manifestUri) {
-        return load(manifestUri).thenCompose(cached -> discover(cached.path())
-                .thenApply(ignored -> cached.manifest().version()));
-    }
-
-    static CompletableFuture<String> activate(URI manifestUri, BooleanSupplier connectionIsCurrent) {
-        return load(manifestUri).thenCompose(cached -> enable(cached, connectionIsCurrent));
-    }
-
-    static CompletableFuture<Void> deactivate() {
-        CompletableFuture<Void> result = new CompletableFuture<>();
-        MinecraftClient client = MinecraftClient.getInstance();
-        client.execute(() -> {
-            try {
-                ResourcePackManager manager = client.getResourcePackManager();
-                manager.scanPacks();
-                List<String> enabled = new ArrayList<>(manager.getEnabledIds());
-                boolean changed = enabled.removeIf(ClientPackInstaller::isCompanionPack);
-                if (!changed) {
-                    result.complete(null);
-                    return;
+    static synchronized CompletableFuture<String> ensureEnabled(URI manifestUri) {
+        requiredManifestUri = manifestUri;
+        if (ensureInFlight != null) {
+            if (manifestUri.equals(ensureInFlightUri)) return ensureInFlight;
+            return ensureInFlight.handle((ignored, failure) -> null)
+                    .thenCompose(ignored -> ensureEnabled(manifestUri));
+        }
+        CompletableFuture<String> created = load(manifestUri).thenCompose(ClientPackInstaller::enable);
+        ensureInFlight = created;
+        ensureInFlightUri = manifestUri;
+        created.whenComplete((version, failure) -> {
+            synchronized (ClientPackInstaller.class) {
+                if (failure == null) retryAfterNanos = 0;
+                else retryAfterNanos = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+                if (ensureInFlight == created) {
+                    ensureInFlight = null;
+                    ensureInFlightUri = null;
                 }
-                manager.setEnabledProfiles(enabled);
-                syncOptions(client, manager);
-                client.options.write();
-                client.reloadResources().whenComplete((ignored, failure) -> {
-                    if (failure == null) result.complete(null);
-                    else result.completeExceptionally(failure);
-                });
-            } catch (Exception exception) {
-                result.completeExceptionally(exception);
             }
         });
-        return result;
+        return created;
+    }
+
+    static void enforceRequiredPack() {
+        URI manifestUri;
+        Path packPath;
+        String profileId;
+        synchronized (ClientPackInstaller.class) {
+            manifestUri = requiredManifestUri;
+            packPath = requiredPackPath;
+            profileId = requiredProfileId;
+            if (manifestUri == null || ensureInFlight != null || System.nanoTime() < retryAfterNanos) return;
+        }
+        MinecraftClient client = MinecraftClient.getInstance();
+        ResourcePackManager manager = client.getResourcePackManager();
+        if (packPath == null || !Files.isRegularFile(packPath)
+                || profileId == null || !manager.getEnabledIds().contains(profileId)) {
+            ensureEnabled(manifestUri);
+        }
     }
 
     private static synchronized CompletableFuture<CachedPack> load(URI manifestUri) {
@@ -130,55 +140,45 @@ final class ClientPackInstaller {
         }
     }
 
-    private static CompletableFuture<Void> discover(Path pack) {
-        CompletableFuture<Void> result = new CompletableFuture<>();
-        MinecraftClient client = MinecraftClient.getInstance();
-        client.execute(() -> {
-            try {
-                ResourcePackManager manager = client.getResourcePackManager();
-                manager.scanPacks();
-                if (!manager.hasProfile(profileId(pack)))
-                    throw new IllegalStateException("downloaded pack was not discovered by Minecraft");
-                result.complete(null);
-            } catch (Exception exception) {
-                result.completeExceptionally(exception);
-            }
-        });
-        return result;
-    }
-
-    private static CompletableFuture<String> enable(CachedPack cached, BooleanSupplier connectionIsCurrent) {
+    private static CompletableFuture<String> enable(CachedPack cached) {
         CompletableFuture<String> result = new CompletableFuture<>();
         MinecraftClient client = MinecraftClient.getInstance();
         client.execute(() -> {
             try {
-                if (!connectionIsCurrent.getAsBoolean())
-                    throw new IllegalStateException("ACCS connection ended before resource pack activation");
                 ResourcePackManager manager = client.getResourcePackManager();
                 manager.scanPacks();
                 String id = profileId(cached.path());
                 if (!manager.hasProfile(id))
                     throw new IllegalStateException("downloaded pack was not discovered by Minecraft");
+                synchronized (ClientPackInstaller.class) {
+                    requiredPackPath = cached.path();
+                    requiredProfileId = id;
+                }
                 List<String> enabled = new ArrayList<>(manager.getEnabledIds());
                 enabled.removeIf(ClientPackInstaller::isCompanionPack);
                 enabled.add(id);
                 manager.setEnabledProfiles(enabled);
                 syncOptions(client, manager);
                 client.options.write();
+                String active = Language.getInstance().hasTranslation("accs.resourcepack.version")
+                        ? Language.getInstance().get("accs.resourcepack.version") : "";
+                if (cached.manifest().version().equals(active)) {
+                    removeOldPacks(client.getResourcePackDir(), cached.path());
+                    result.complete(active);
+                    return;
+                }
                 client.reloadResources().whenComplete((ignored, failure) -> client.execute(() -> {
                     if (failure != null) {
                         result.completeExceptionally(failure);
-                    } else if (!connectionIsCurrent.getAsBoolean()) {
-                        result.completeExceptionally(new IllegalStateException("ACCS connection ended during resource pack activation"));
                     } else {
-                        String active = Language.getInstance().hasTranslation("accs.resourcepack.version")
+                        String loadedVersion = Language.getInstance().hasTranslation("accs.resourcepack.version")
                                 ? Language.getInstance().get("accs.resourcepack.version") : "";
-                        if (!cached.manifest().version().equals(active)) {
+                        if (!cached.manifest().version().equals(loadedVersion)) {
                             result.completeExceptionally(new IllegalStateException(
                                     "loaded pack marker did not match " + cached.manifest().version()));
                         } else {
                             removeOldPacks(client.getResourcePackDir(), cached.path());
-                            result.complete(active);
+                            result.complete(loadedVersion);
                         }
                     }
                 }));

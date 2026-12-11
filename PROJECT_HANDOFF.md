@@ -1,6 +1,6 @@
 # ACCSVirtualCC Project Handoff
 
-> Historical source handoff retained for economy, ATM, permissions, configuration, and persistence details. This checkout is now ACCS Companion 1.3.1 (`accs_companion`, providing the legacy `accsvirtualcc` ID). Its currency action bar has been replaced by a client HUD, the client receives server-authoritative balance and keep-inventory state, and Companion now prefetches, verifies, activates, and reports the published resource pack. The historical release and live-verification claims below do not describe the current Companion changes.
+> Historical source handoff retained for economy, ATM, permissions, configuration, and persistence details. This checkout is now ACCS Companion 1.3.2 (`accs_companion`, providing the legacy `accsvirtualcc` ID). Its currency action bar has been replaced by a client HUD, the client receives server-authoritative balance and keep-inventory state, and the current published ACCS resource pack is installed and kept enabled from game startup. The historical release and live-verification claims below do not describe the current Companion changes.
 
 This document is a transfer brief for continuing ACCSVirtualCC in another project. It combines the product intent, decisions made in the conversation, the implementation visible in this checkout, and the remaining verification work. Treat the source as authoritative if this document and the code diverge.
 
